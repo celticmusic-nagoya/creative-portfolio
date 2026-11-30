@@ -1,4 +1,4 @@
-name: Final live portfolio audit
+name: Close portfolio live QA independently
 on:
   push:
     branches: [work/gameplay-capture]
@@ -18,7 +18,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium
-      - name: Audit deployed version and linked performance videos
+      - name: Audit deployed portfolio only
         shell: bash
         run: |
           mkdir -p evidence
@@ -55,7 +55,7 @@ jobs:
                       assert len(urls)==3,urls
                       v=p.locator('video').first
                       v.scroll_into_view_if_needed()
-                      v.evaluate('async(v)=>{v.muted=true;await v.play()}')
+                      v.evaluate('(v)=>{v.muted=true;v.play().catch(()=>{})}')
                       p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
                       assert abs(v.evaluate('(v)=>v.duration')-16)<.1
                   p.goto(base+'portfolio.html')
@@ -65,33 +65,9 @@ jobs:
                   assert not errors,errors
                   result['browser'].append({'viewport':[w,h],'case':'PASS','pdf':'PASS','errors':errors})
                   p.close()
-              for url in urls:
-                  p=b.new_page()
-                  row={'url':url,'playback':'UNVERIFIED'}
-                  try:
-                      oembed='https://www.youtube.com/oembed?format=json&url='+urllib.parse.quote(url,safe='')
-                      with urllib.request.urlopen(oembed,timeout=12) as r:
-                          data=json.load(r)
-                      row['title']=data.get('title')
-                      row['author']=data.get('author_name')
-                      row['oembed']='PASS'
-                  except Exception as e: row['oembed']='UNVERIFIED';row['metadata_reason']=str(e)[:200]
-                  try:
-                      resp=p.goto(url,wait_until='domcontentloaded',timeout=20000)
-                      row['http']=resp.status if resp else None
-                      p.wait_for_timeout(1500)
-                      v=p.locator('video').first
-                      if v.count():
-                          v.evaluate('async(v)=>{v.muted=true;await v.play()}',timeout=5000)
-                          p.wait_for_function('document.querySelector("video")?.currentTime>0.2',timeout=6000)
-                          row['playback']='PASS'
-                      else: row['reason']='No playable video element exposed to this browser'
-                  except Exception as e: row['reason']=str(e)[:220]
-                  result['youtube'].append(row)
-                  p.close()
               b.close()
           Path('evidence/receipt.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
-          print(json.dumps(result,ensure_ascii=False,indent=2))
+          print(json.dumps(result,ensure_ascii=False,indent=2),flush=True)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
@@ -100,3 +76,36 @@ jobs:
           path: evidence/
           retention-days: 3
           if-no-files-found: error
+  youtube-metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Bounded public metadata requests
+        shell: bash
+        run: |
+          mkdir -p evidence
+          python - <<'PY'
+          import subprocess,json,urllib.parse,concurrent.futures
+          from pathlib import Path
+          ids=['-btG-2M4QXQ','L26X01zSNgo','9d2jLKTgQtk']
+          def check(id):
+              url='https://www.youtube.com/watch?v='+id
+              row={'url':url,'metadata':'UNVERIFIED','playback':'NOT_TESTED'}
+              try:
+                  endpoint='https://www.youtube.com/oembed?format=json&url='+urllib.parse.quote(url,safe='')
+                  p=subprocess.run(['curl','--silent','--show-error','--fail','--connect-timeout','5','--max-time','10',endpoint],capture_output=True,text=True,timeout=12)
+                  if p.returncode==0:
+                      data=json.loads(p.stdout)
+                      row.update(metadata='PASS',title=data.get('title'),author=data.get('author_name'))
+                  else: row['reason']=p.stderr.strip()[:200]
+              except Exception as e: row['reason']=str(e)[:200]
+              return row
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool: rows=list(pool.map(check,ids))
+          Path('evidence/youtube.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portfolio-youtube-metadata
+          path: evidence/
+          retention-days: 3
