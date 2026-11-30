@@ -1,0 +1,70 @@
+name: Capture published game for portfolio
+on:
+  push:
+    branches: [work/gameplay-capture]
+    paths: ['.github/workflows/portfolio-game-capture.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.55.0 pillow
+      - run: python -m playwright install chromium
+      - name: Capture only published player UI
+        shell: bash
+        run: |
+          mkdir -p captures
+          cat > /tmp/capture.py <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json, hashlib
+          out = Path('captures')
+          url = 'https://celticmusic-nagoya.github.io/the-windbound-oath/'
+          records = []
+          def capture(p, name, note):
+              # No CSS overrides or screenshot compositing.
+              assert p.evaluate("window.WINDBOUND_DEV === false"), 'not player channel'
+              data = p.screenshot(type='jpeg', quality=90, animations='allow')
+              (out / (name + '.jpg')).write_bytes(data)
+              records.append(dict(name=name, note=note, sha256=hashlib.sha256(data).hexdigest(), url=p.url, viewport=p.viewport_size))
+              (out / 'receipt.json').write_text(json.dumps(records, ensure_ascii=False, indent=2))
+          with sync_playwright() as pw:
+              b = pw.chromium.launch()
+              p = b.new_page(viewport={'width': 1600, 'height': 900}, device_scale_factor=1)
+              p.goto(url, wait_until='domcontentloaded', timeout=60000)
+              p.get_by_role('button', name='NEW GAME', exact=True).wait_for(timeout=60000)
+              p.wait_for_function("[...document.querySelectorAll('#title-screen img')].every(i=>i.complete&&i.naturalWidth>0)", timeout=30000)
+              p.wait_for_timeout(1200)
+              capture(p, '01-title', 'Public title, normal entry')
+              p.get_by_role('button', name='NEW GAME', exact=True).click()
+              p.wait_for_function("typeof LoadCoordinator !== 'undefined' && LoadCoordinator.phase==='READY'", timeout=60000)
+              p.wait_for_timeout(1500)
+              capture(p, '02-opening', 'Public new game, unmodified')
+              try:
+                  p.evaluate("closeDialogue();storyStage=12;startRaiderBattle()")
+                  p.wait_for_function("document.body.classList.contains('raiderBattleMode') && !battleCommandLocked('raider')", timeout=30000)
+                  p.wait_for_timeout(1000)
+                  capture(p, '03-raider', 'Public engine, isolated QA-seeded boss encounter; not a playthrough')
+                  cmd=p.get_by_text('COMMAND',exact=True)
+                  if cmd.count() and cmd.first.is_visible():
+                      cmd.first.click()
+                      p.wait_for_timeout(300)
+                      capture(p, '04-command', 'Public engine, QA-seeded boss encounter, command UI')
+              except Exception as e:
+                  print('Battle capture unavailable:',str(e)[:500])
+              b.close()
+          PY
+          python -m py_compile /tmp/capture.py
+          python /tmp/capture.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portfolio-public-game-candidates
+          path: captures/
+          retention-days: 3
+          if-no-files-found: error
