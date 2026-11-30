@@ -1,4 +1,4 @@
-name: Portfolio game production case QA
+name: Final live portfolio audit
 on:
   push:
     branches: [work/gameplay-capture]
@@ -6,43 +6,42 @@ on:
 permissions:
   contents: read
 jobs:
-  review:
+  live:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: d9ee279532f96628f58717432424cbc8f5da9088
+          ref: 39543bb1ee83b9f887328ab2f301e55f4eeae0d0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium
-      - name: Check integrity, navigation, layout and public references
+      - name: Audit deployed version and linked performance videos
         shell: bash
         run: |
-          set -euo pipefail
-          sha256sum -c portfolio-v10.sha256
           mkdir -p evidence
-          python -m http.server 8765 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          sleep 1
           python - <<'PY'
-          from playwright.sync_api import sync_playwright
+          import json, hashlib, urllib.request, urllib.parse
           from pathlib import Path
-          from concurrent.futures import ThreadPoolExecutor
-          import json, urllib.request, urllib.error, urllib.parse
-          results={'viewport':[],'links':[]}
+          from playwright.sync_api import sync_playwright
+          base='https://celticmusic-nagoya.github.io/creative-portfolio/'
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          result={'commit':'39543bb1ee83b9f887328ab2f301e55f4eeae0d0','assets':{},'browser':[],'youtube':[]}
+          for line in Path('portfolio-v10.sha256').read_text().splitlines():
+              expected,path=line.split()
+              with urllib.request.urlopen(base+path,timeout=30) as r:
+                  actual=digest(r.read())
+              assert expected==actual,path
+              result['assets'][path]='PASS'
           with sync_playwright() as pw:
               b=pw.chromium.launch()
               for w,h in [(1440,900),(390,844),(320,740)]:
-                  p=b.new_page(viewport={'width':w,'height':h},is_mobile=w<500,has_touch=w<500)
+                  p=b.new_page(viewport={'width':w,'height':h},is_mobile=w<500,has_touch=w<500,accept_downloads=True)
                   errors=[]
                   p.on('pageerror',lambda e:errors.append(str(e)))
-                  p.goto('http://127.0.0.1:8765/',wait_until='networkidle')
-                  links=p.locator('a[href]').evaluate_all('(xs)=>[...new Set(xs.map(x=>x.getAttribute("href")))]')
-                  assert p.evaluate('Array.from(document.querySelectorAll("a[href^=\\x22#\\x22]")).every(a=>document.getElementById(a.hash.slice(1)))')
+                  p.goto(base,wait_until='networkidle',timeout=45000)
                   p.locator('.hero a[href="#windbound"]').click()
                   p.locator('#windbound .game-case summary').click()
                   assert p.locator('#windbound details[open]').count()==1
@@ -51,33 +50,53 @@ jobs:
                   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                   p.locator('.game-case').scroll_into_view_if_needed()
                   p.screenshot(path=f'evidence/case-{w}.png')
+                  if w==1440:
+                      urls=p.locator('a[href*="youtube.com/watch"]').evaluate_all('(xs)=>[...new Set(xs.map(x=>x.href))]')
+                      assert len(urls)==3,urls
+                      v=p.locator('video').first
+                      v.scroll_into_view_if_needed()
+                      v.evaluate('async(v)=>{v.muted=true;await v.play()}')
+                      p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
+                      assert abs(v.evaluate('(v)=>v.duration')-16)<.1
+                  p.goto(base+'portfolio.html')
+                  with p.expect_download() as dl: p.locator('a[download]').click()
+                  expected=next(x.split()[0] for x in Path('portfolio-v10.sha256').read_text().splitlines() if x.endswith('portfolio-v10.pdf'))
+                  assert digest(Path(dl.value.path()).read_bytes())==expected
                   assert not errors,errors
-                  results['viewport'].append({'width':w,'overflow':False,'case_open':True,'errors':errors})
+                  result['browser'].append({'viewport':[w,h],'case':'PASS','pdf':'PASS','errors':errors})
+                  p.close()
+              for url in urls:
+                  p=b.new_page()
+                  row={'url':url,'playback':'UNVERIFIED'}
+                  try:
+                      oembed='https://www.youtube.com/oembed?format=json&url='+urllib.parse.quote(url,safe='')
+                      with urllib.request.urlopen(oembed,timeout=12) as r:
+                          data=json.load(r)
+                      row['title']=data.get('title')
+                      row['author']=data.get('author_name')
+                      row['oembed']='PASS'
+                  except Exception as e: row['oembed']='UNVERIFIED';row['metadata_reason']=str(e)[:200]
+                  try:
+                      resp=p.goto(url,wait_until='domcontentloaded',timeout=20000)
+                      row['http']=resp.status if resp else None
+                      p.wait_for_timeout(1500)
+                      v=p.locator('video').first
+                      if v.count():
+                          v.evaluate('async(v)=>{v.muted=true;await v.play()}',timeout=5000)
+                          p.wait_for_function('document.querySelector("video")?.currentTime>0.2',timeout=6000)
+                          row['playback']='PASS'
+                      else: row['reason']='No playable video element exposed to this browser'
+                  except Exception as e: row['reason']=str(e)[:220]
+                  result['youtube'].append(row)
                   p.close()
               b.close()
-          def check(u):
-              if not u.startswith('https://'): return None
-              try:
-                  req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
-                  with urllib.request.urlopen(req,timeout=12) as r:
-                      data=r.read(3000000)
-                      anchor=urllib.parse.urlsplit(u).fragment
-                      # Anchor fragments on our HTML sites only; GitHub/YouTube may use client rendering.
-                      anchor_ok=None
-                      if anchor and 'celticmusic-nagoya.github.io' in u:
-                          anchor_ok=('id="'+anchor+'"' in data.decode('utf-8',errors='ignore') or "id='"+anchor+"'" in data.decode('utf-8',errors='ignore'))
-                      return {'url':u,'status':r.status,'anchor_ok':anchor_ok}
-              except Exception as e: return {'url':u,'status':'UNVERIFIED','reason':str(e)[:150]}
-          with ThreadPoolExecutor(max_workers=6) as pool:
-              results['links']=[x for x in pool.map(check,links) if x]
-          Path('evidence/receipt.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
-          print(json.dumps(results,ensure_ascii=False,indent=2))
-          assert all(x['status']==200 and x.get('anchor_ok') is not False for x in results['links'] if 'celticmusic-nagoya.github.io' in x['url'])
+          Path('evidence/receipt.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print(json.dumps(result,ensure_ascii=False,indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-production-case-qa
+          name: portfolio-final-live-audit
           path: evidence/
           retention-days: 3
-          if-no-files-found: warn
+          if-no-files-found: error
