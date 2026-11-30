@@ -1,4 +1,4 @@
-name: Finalize game-focused v11 combat rules
+name: Verify fitted game design page v11
 on:
   push:
     branches: [work/gameplay-capture]
@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 4dc6f44c6288aae558b81be5f8779b3fa136293b
+          test "$(git rev-parse HEAD)" = ec55f09a1e16bee6a4d04d2048f41be6e6729d2a
           sha256sum -c portfolio-v10.sha256
           mkdir -p evidence
           python -m http.server 8765 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
@@ -44,7 +44,7 @@ jobs:
               p.evaluate('document.fonts.ready')
               assert p.locator('.page').count()==5
               for e in p.locator('.page').all():
-                  assert e.evaluate('(e)=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1')
+                  assert e.evaluate('(e)=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1'),e.evaluate('(e)=>({scroll:e.scrollHeight,client:e.clientHeight})')
               p.pdf(path='portfolio-v11.pdf',prefer_css_page_size=True,print_background=True)
               p.close()
               d=fitz.open('portfolio-v11.pdf')
