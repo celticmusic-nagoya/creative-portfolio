@@ -1,4 +1,4 @@
-name: Verify fitted game design page v11
+name: Verify reorganized game design page v11
 on:
   push:
     branches: [work/gameplay-capture]
@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ec55f09a1e16bee6a4d04d2048f41be6e6729d2a
+          test "$(git rev-parse HEAD)" = 1bf262c3cb88af2b452f30654d0e6eb73bfb5681
           sha256sum -c portfolio-v10.sha256
           mkdir -p evidence
           python -m http.server 8765 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
@@ -45,6 +45,7 @@ jobs:
               assert p.locator('.page').count()==5
               for e in p.locator('.page').all():
                   assert e.evaluate('(e)=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1'),e.evaluate('(e)=>({scroll:e.scrollHeight,client:e.clientHeight})')
+                  assert e.evaluate('(e)=>Array.from(e.children).filter(c=>!c.classList.contains("foot")).every(c=>c.getBoundingClientRect().bottom<=e.querySelector(".foot").getBoundingClientRect().top-4)'),e.evaluate('(e)=>({footer:e.querySelector(".foot").getBoundingClientRect().top,content:Math.max(...Array.from(e.children).filter(c=>!c.classList.contains("foot")).map(c=>c.getBoundingClientRect().bottom))})')
               p.pdf(path='portfolio-v11.pdf',prefer_css_page_size=True,print_background=True)
               p.close()
               d=fitz.open('portfolio-v11.pdf')
