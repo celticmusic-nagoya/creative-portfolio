@@ -32,6 +32,7 @@ jobs:
           run-id: 46369179280
           github-token: ${{ github.token }}
           path: /tmp/skill
+      - run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg fonts-noto-cjk
       - name: Restore exact verified outputs and add WebM compatibility
         shell: bash
         run: |
@@ -41,7 +42,7 @@ jobs:
           cp /tmp/skill/02-skill.jpg assets/game-skill.jpg
           cp /tmp/output/{reel-poster.webp,selected-works.mp4} assets/
           cp /tmp/output/portfolio-v10.pdf .
-          ffmpeg -hide_banner -loglevel error -y -i assets/selected-works.mp4 -c:v libvpx-vp9 -crf 28 -b:v 0 -an assets/selected-works.webm
+          ffmpeg -hide_banner -loglevel error -y -i assets/selected-works.mp4 -c:v libvpx-vp9 -deadline good -cpu-used 4 -crf 28 -b:v 0 -an assets/selected-works.webm
           ffprobe -v error -show_entries format=duration -of default=nw=1 assets/selected-works.webm
           sha256sum assets/game-title.jpg assets/game-skill.jpg assets/reel-poster.webp assets/selected-works.mp4 assets/selected-works.webm portfolio-v10.pdf > portfolio-v10.sha256
           sha256sum -c portfolio-v10.sha256
