@@ -1,4 +1,4 @@
-name: Portfolio release closure QA
+name: Build game-focused portfolio v11
 on:
   push:
     branches: [work/gameplay-capture]
@@ -6,54 +6,101 @@ on:
 permissions:
   contents: read
 jobs:
-  review:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 7
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 6f4fa76a7a775c7761d24d203f5f491784e9ea24
-          fetch-depth: 0
-      - name: Verify exact scoped changes and media
-        run: |
-          sha256sum -c portfolio-v10.sha256
-          python - <<'PY'
-          from pathlib import Path
-          import subprocess
-          base='39543bb1ee83b9f887328ab2f301e55f4eeae0d0'
-          assert set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines())=={'index.html','README.md'}
-          old=subprocess.check_output(['git','show',base+':index.html'],text=True)
-          for i,t in enumerate(['The Gravel Walks','The Congress','The Merry Blacksmith'],1):
-              old=old.replace(f'<strong>Glendalough — 演奏動画 0{i}</strong><small>公式サイト掲載動画 / YouTube</small>',f'<strong>{t}</strong><small>Glendalough / YouTube</small>')
-          assert old==Path('index.html').read_text()
-          print('Exact text-only delta and six media hashes PASS')
-          PY
+          ref: work/game-focused-v11
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install playwright==1.55.0
+      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk ffmpeg
+      - run: python -m pip install playwright==1.55.0 pymupdf==1.26.7
       - run: python -m playwright install chromium
-      - name: Verify responsive music link layout
+      - name: Generate game-first video, PDF and browser QA
+        shell: bash
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 727c09ec4891614f0f17f35f82942eb6bb763101
+          sha256sum -c portfolio-v10.sha256
+          mkdir -p evidence
+          ffmpeg -hide_banner -loglevel error -y -i assets/selected-works.mp4 -filter_complex "[0:v]trim=start=0:end=2,setpts=2*(PTS-STARTPTS),fps=24,tpad=stop_mode=clone:stop_duration=0.1,trim=duration=4,setpts=PTS-STARTPTS[a];[0:v]trim=start=2:end=4,setpts=2*(PTS-STARTPTS),fps=24,tpad=stop_mode=clone:stop_duration=0.1,trim=duration=4,setpts=PTS-STARTPTS[b];[0:v]trim=start=8:end=12,setpts=PTS-STARTPTS,fps=24[c];[0:v]trim=start=4:end=8,setpts=PTS-STARTPTS,fps=24[d];[a][b][c][d]concat=n=4:v=1:a=0[v]" -map "[v]" -an -c:v libx264 -pix_fmt yuv420p -crf 20 -movflags +faststart assets/game-focused-reel.mp4
+          ffmpeg -hide_banner -loglevel error -y -i assets/game-focused-reel.mp4 -c:v libvpx-vp9 -deadline good -cpu-used 4 -crf 28 -b:v 0 -an assets/game-focused-reel.webm
           python -m http.server 8765 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
           sleep 1
           python - <<'PY'
           from playwright.sync_api import sync_playwright
-          expected=['The Gravel Walks','The Congress','The Merry Blacksmith']
+          from pathlib import Path
+          import fitz,hashlib,json
+          base='http://127.0.0.1:8765/'
           with sync_playwright() as pw:
               b=pw.chromium.launch()
+              p=b.new_page(viewport={'width':1123,'height':794})
+              p.goto(base+'tools/portfolio-v11-print.html',wait_until='networkidle')
+              p.evaluate('document.fonts.ready')
+              assert p.locator('.page').count()==5
+              for e in p.locator('.page').all():
+                  assert e.evaluate('(e)=>e.scrollHeight<=e.clientHeight+1 && e.scrollWidth<=e.clientWidth+1')
+              p.pdf(path='portfolio-v11.pdf',prefer_css_page_size=True,print_background=True)
+              p.close()
+              d=fitz.open('portfolio-v11.pdf')
+              assert len(d)==5,len(d)
+              for i,page in enumerate(d):
+                  assert abs(page.rect.width-841.89)<2 and abs(page.rect.height-595.28)<2
+                  assert len(page.get_text())>100
+                  page.get_pixmap(matrix=fitz.Matrix(1.3,1.3)).save(f'evidence/pdf-{i+1}.png')
+              assert 'THE WINDBOUND OATH' in d[1].get_text()
+              assert '37 + 7' in d[2].get_text()
+              d.close()
               for w,h in [(1440,900),(390,844),(320,740)]:
-                  p=b.new_page(viewport={'width':w,'height':h})
-                  p.goto('http://127.0.0.1:8765/#music',wait_until='domcontentloaded')
-                  a=p.locator('.listen-links a[href*="youtube.com/watch"]')
-                  assert a.count()==3
-                  assert a.locator('strong').all_text_contents()==expected
-                  for i in range(3):
-                      assert a.nth(i).evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
+                  p=b.new_page(viewport={'width':w,'height':h},accept_downloads=True)
+                  errors=[]
+                  p.on('pageerror',lambda e:errors.append(str(e)))
+                  p.goto(base,wait_until='networkidle')
+                  assert p.locator('h1').inner_text().startswith('Game')
+                  assert p.evaluate('document.querySelector("#windbound").compareDocumentPosition(document.querySelector("#learning-app")) & Node.DOCUMENT_POSITION_FOLLOWING')
+                  assert p.locator('.system-grid').first.locator('article').count()==3
+                  assert p.locator('a[href^="#"]').evaluate_all('(xs)=>xs.every(a=>document.getElementById(a.hash.slice(1)))')
                   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-                  print(f'{w}px music links PASS',flush=True)
+                  p.locator('#windbound a.zoom').click()
+                  assert p.locator('dialog[open]').count()==1
+                  p.keyboard.press('Escape')
+                  p.locator('.game-case summary').click()
+                  assert p.locator('.game-case[open]').count()==1
+                  p.locator('#music summary').click()
+                  assert p.locator('#music details[open]').count()==1
+                  v=p.locator('video')
+                  v.evaluate('(v)=>{v.muted=true;v.play().catch(()=>{})}')
+                  p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
+                  assert abs(v.evaluate('(v)=>v.duration')-16)<0.15
+                  p.goto(base+'portfolio.html')
+                  with p.expect_download() as dl: p.locator('a[download]').click()
+                  assert hashlib.sha256(Path(dl.value.path()).read_bytes()).hexdigest()==hashlib.sha256(Path('portfolio-v11.pdf').read_bytes()).hexdigest()
+                  assert not errors,errors
+                  p.goto(base,wait_until='networkidle')
+                  p.screenshot(path=f'evidence/web-{w}.png',full_page=True)
+                  print(f'{w}px responsive and PDF/reel PASS',flush=True)
                   p.close()
               b.close()
           PY
+          sha256sum portfolio-v11.pdf assets/game-focused-reel.mp4 assets/game-focused-reel.webm > portfolio-v11.sha256
+          sha256sum -c portfolio-v11.sha256
+          cp portfolio-v11.pdf portfolio-v11.sha256 assets/game-focused-reel.mp4 evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: game-focused-v11-review
+          path: evidence/
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Preserve built files on candidate branch
+        run: |
+          git add portfolio-v11.pdf portfolio-v11.sha256 assets/game-focused-reel.mp4 assets/game-focused-reel.webm
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Build verified game-focused v11 PDF and reel'
+          git push origin HEAD:work/game-focused-v11
