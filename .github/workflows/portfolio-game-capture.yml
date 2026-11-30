@@ -1,47 +1,45 @@
-name: Import verified title and capture skill scene
+name: Portfolio visual source recovery and skill capture
 on:
   push:
     branches: [work/gameplay-capture]
     paths: ['.github/workflows/portfolio-game-capture.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
-  import-title:
+  source:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: work/portfolio-game-visuals
-      - uses: actions/download-artifact@v4
+          ref: c96221c1eab6296293df6c02cfff8388f9bf9ce3
+      - run: |
+          mkdir -p review
+          python - <<'PY'
+          import base64,hashlib
+          from pathlib import Path
+          p=base64.b64decode(''.join(x.read_text() for x in sorted(Path('pdf-parts').glob('*.txt'))),validate=True)
+          assert hashlib.sha256(p).hexdigest()=='9314241211a8a09e6a9f11c1b998ad15c1d3eb6439275cbc1fc8bf5b3e9e1d2b'
+          Path('review/portfolio-v9.pdf').write_bytes(p)
+          PY
+          cp assets/selected-works.mp4 review/
+          cp assets/reel-poster.webp review/
+          cp assets/game.webp review/
+      - uses: actions/upload-artifact@v4
         with:
-          name: portfolio-public-game-candidates
-          run-id: 46367969099
-          github-token: ${{ github.token }}
-          path: /tmp/verified-title
-      - name: Verify and preserve exact inspected title
-        run: |
-          set -euo pipefail
-          echo 'b86ecf5489b2bcb728849dd493b0c00c8202c8b679298f88ffb3bfa5d5572c9b  /tmp/verified-title/01-title.jpg' | sha256sum -c
-          cp /tmp/verified-title/01-title.jpg assets/game-title.jpg
-          git add assets/game-title.jpg
-          git diff --cached --name-only | grep -x 'assets/game-title.jpg'
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Preserve verified public game title screenshot'
-          git push origin HEAD:work/portfolio-game-visuals
-  skill-capture:
+          name: portfolio-v9-exact-source
+          path: review/
+          retention-days: 3
+  skill:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium
-      - name: Capture actual skill cut-in from public game
+      - name: Observe actual animation immediately after skill command
         shell: bash
         run: |
           mkdir -p captures
@@ -69,17 +67,20 @@ jobs:
               p.wait_for_timeout(1000)
               p.evaluate("rbTP=30;updateRaider()")
               skill=p.locator('#rbSkill')
-              if not skill.is_visible(): p.locator('#rbCommandToggle').click()
-              skill.click(timeout=10000)
+              if not skill.is_visible(): p.locator('#rbCommandToggle').click(timeout=8000)
+              skill.click(timeout=8000)
               p.keyboard.press('Enter')
-              guard=p.locator('#rbGuard')
-              if not guard.is_visible(): p.locator('#rbCommandToggle').click()
-              guard.click(timeout=10000)
-              p.locator('.skillCutin').wait_for(state='visible',timeout=10000)
-              p.wait_for_timeout(180)
-              capture(p,'01-skill','Public player renderer; isolated QA-seeded battle and TP; actual command input and skill animation, not a normal playthrough')
-              p.wait_for_timeout(240)
-              if p.locator('.skillCutin').is_visible(): capture(p,'02-skill','Same actual skill animation, later frame')
+              # Previous failure: command locked immediately after Enter; do not attempt a second command while animation runs.
+              p.wait_for_function("!!document.querySelector('.skillCutin') || (typeof rbActor!=='undefined' && rbActor==='fiona' && !battleCommandLocked('raider'))",timeout=12000)
+              if not p.locator('.skillCutin').count():
+                  guard=p.locator('#rbGuard')
+                  if not guard.is_visible(): p.locator('#rbCommandToggle').click(timeout=3000)
+                  guard.click(timeout=3000)
+              p.locator('.skillCutin').wait_for(state='visible',timeout=5000)
+              p.wait_for_timeout(120)
+              capture(p,'01-skill','Public player renderer; isolated QA-seeded battle and TP; actual skill input and animation, not a normal playthrough')
+              p.wait_for_timeout(220)
+              if p.locator('.skillCutin').is_visible(): capture(p,'02-skill','Same actual animation, later frame')
               b.close()
           PY
           python -m py_compile /tmp/skill.py
