@@ -1,4 +1,4 @@
-name: Build and verify portfolio v10
+name: Verify v10 browser compatibility and preserve outputs
 on:
   push:
     branches: [work/gameplay-capture]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   deliver:
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 7
     permissions:
       contents: write
       actions: read
@@ -22,53 +22,47 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: portfolio-v9-exact-source
-          run-id: 46368917442
+          name: portfolio-v10-review
+          run-id: 46369860789
           github-token: ${{ github.token }}
-          path: /tmp/source
+          path: /tmp/output
       - uses: actions/download-artifact@v4
         with:
           name: portfolio-public-skill-candidates
           run-id: 46369179280
           github-token: ${{ github.token }}
           path: /tmp/skill
-      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk ffmpeg
-      - run: python -m pip install pymupdf==1.26.7 pillow==11.3.0 playwright==1.55.0
-      - name: Rebuild verified source and generate deliverables
+      - name: Restore exact verified outputs and add WebM compatibility
+        shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 5c3f9314249ab6cc3cbcfd6a10b3a1d50cb3f24f
-          cp assets/game-title.jpg /tmp/source/game-title.jpg
-          cp /tmp/skill/02-skill.jpg /tmp/source/game-skill.jpg
-          python -m py_compile tools/rebuild-portfolio-visuals.py
-          python tools/rebuild-portfolio-visuals.py /tmp/source /tmp/output
-          cp /tmp/source/game-skill.jpg assets/
+          test "$(git rev-parse HEAD)" = c68a64329961fc80c036becef1f2ca552d296199
+          echo '27f7adaed9eaba8722db374cf1075e5b6fc774e4ff789146b4fb23a81d3fa2ee  /tmp/skill/02-skill.jpg' | sha256sum -c
+          cp /tmp/skill/02-skill.jpg assets/game-skill.jpg
           cp /tmp/output/{reel-poster.webp,selected-works.mp4} assets/
           cp /tmp/output/portfolio-v10.pdf .
-          python - <<'PY'
-          import hashlib
-          from pathlib import Path
-          root=Path('.')
-          files=['assets/game-title.jpg','assets/game-skill.jpg','assets/reel-poster.webp','assets/selected-works.mp4','portfolio-v10.pdf']
-          receipt='\n'.join(hashlib.sha256(Path(x).read_bytes()).hexdigest()+'  '+x for x in files)+'\n'
-          Path('portfolio-v10.sha256').write_text(receipt)
-          Path('README.md').write_text("""# Creative Portfolio
+          ffmpeg -hide_banner -loglevel error -y -i assets/selected-works.mp4 -c:v libvpx-vp9 -crf 28 -b:v 0 -an assets/selected-works.webm
+          ffprobe -v error -show_entries format=duration -of default=nw=1 assets/selected-works.webm
+          sha256sum assets/game-title.jpg assets/game-skill.jpg assets/reel-poster.webp assets/selected-works.mp4 assets/selected-works.webm portfolio-v10.pdf > portfolio-v10.sha256
+          sha256sum -c portfolio-v10.sha256
+          cat > README.md <<'EOF'
+          # Creative Portfolio
 
           Selected Works 2026 — v10. Static site for GitHub Pages, main / root. No paid dependencies.
 
           Public game title and battle screenshots were captured at 1600x900 in the player channel on 2026-11-30. The battle was staged with QA-only starting conditions; the cut-in is actual engine output. Source captures: runs 46367969099 and 46369179280. Original v9 PDF and reel recovered in run 46368917442; v9 base commit c96221c1eab6296293df6c02cfff8388f9bf9ce3. Original PDF parts are retained unchanged for preservation. The v10 PDF is a direct download, without JavaScript reconstruction.
 
-          Reproducible visual build: tools/rebuild-portfolio-visuals.py. See portfolio-v10.sha256 for verified deliverables. Showreel is a still-image edit, not a gameplay recording. No unpublished CG/BGM or private source. noindex is a crawler hint, not an access restriction.
-          """.replace('\n          ','\n'))
-          PY
-          sha256sum -c portfolio-v10.sha256
+          Reproducible visual build: tools/rebuild-portfolio-visuals.py. See portfolio-v10.sha256 for verified deliverables. Showreel is a still-image edit, not a gameplay recording; WebM and MP4 sources are provided. No unpublished CG/BGM or private source. noindex is a crawler hint, not an access restriction.
+          EOF
+      - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium
-      - name: Verify responsive portfolio, video and PDF download
+      - name: Verify browser rendering, playback and download
         shell: bash
         run: |
           set -euo pipefail
           python -m http.server 8765 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
-          trap 'kill $!' EXIT
+          server=$!
+          trap 'kill "$server"' EXIT
           sleep 1
           python - <<'PY'
           from playwright.sync_api import sync_playwright
@@ -85,15 +79,18 @@ jobs:
                       loc=p.locator('img[src="assets/'+file+'"]')
                       assert loc.count()==1
                       loc.scroll_into_view_if_needed()
-                      p.wait_for_function('(file)=>{const i=document.querySelector(\'img[src="assets/\'+file+\'"]\');return i.complete&&i.naturalWidth===1600&&i.naturalHeight===900}',arg=file)
+                      loc.evaluate('(i)=>i.decode()')
+                      assert loc.evaluate('(i)=>i.naturalWidth===1600&&i.naturalHeight===900')
                   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
                   p.locator('a[href="assets/game-skill.jpg"]').click()
                   assert p.locator('dialog[open]').count()==1 or p.locator('[role="dialog"]:visible').count()>=1
                   p.keyboard.press('Escape')
                   v=p.locator('video').first
                   v.scroll_into_view_if_needed()
-                  v.evaluate('(v)=>{v.muted=true;v.play()}')
+                  print('codec',v.evaluate('(v)=>[v.canPlayType("video/webm"),v.canPlayType("video/mp4")]'),flush=True)
+                  v.evaluate('async(v)=>{v.muted=true;await v.play()}')
                   p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
+                  print('playback',v.evaluate('(v)=>({src:v.currentSrc,duration:v.duration,time:v.currentTime})'),flush=True)
                   assert abs(v.evaluate('(v)=>v.duration')-16)<.1
                   p.goto('http://127.0.0.1:8765/portfolio.html')
                   with p.expect_download() as d: p.locator('a[download]').click()
@@ -107,13 +104,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-v10-review
-          path: /tmp/output/
+          name: portfolio-v10-browser-qa
+          path: /tmp/output/site-*.png
           retention-days: 3
-          if-no-files-found: error
-      - name: Commit verified deliverables only
+          if-no-files-found: warn
+      - name: Commit verified deliverables
         run: |
           set -euo pipefail
-          git add assets/game-skill.jpg assets/reel-poster.webp assets/selected-works.mp4 portfolio-v10.pdf portfolio-v10.sha256 README.md
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Build verified portfolio v10 PDF and showreel'
+          git add assets/game-skill.jpg assets/reel-poster.webp assets/selected-works.mp4 assets/selected-works.webm portfolio-v10.pdf portfolio-v10.sha256 README.md
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Preserve verified v10 assets and browser-compatible showreel'
           git push origin HEAD:work/portfolio-game-visuals
