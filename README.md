@@ -13,3 +13,7 @@ Reproducible visual build: tools/rebuild-portfolio-visuals.py. See portfolio-v10
 - [Link and responsive QA](https://github.com/celticmusic-nagoya/creative-portfolio/actions/runs/46374467072): 17 external URLs returned HTTP 200; all three local site fragment targets checked.
 - YouTube oEmbed verified the official Glendalough channel and titles: The Gravel Walks, The Congress, The Merry Blacksmith. Actual third-party video playback and physical Android/iOS devices remain unverified; HTTP success alone is not playback proof.
 - Keep the v9 source parts, v10 PDF and media checksums unchanged for rollback. No application has been submitted by this project.
+
+## v11 — game-company submission focus
+
+Game-first portfolio with the public 2D RPG, system-design cases (#56, #59, #63), release management (#584), and the 3D transition clearly labeled work in progress. Supporting web application and official game site remain; music appears only as a supplementary sound-design skill. Case counts reflect historical merged PR evidence, not a new full-game regression. No unpublished art/audio or private sources. The five-page print source is tools/portfolio-v11-print.html. v10 PDF, media, SHA256 manifest and original v9 parts are retained unchanged; v11 has separate reel and PDF files.
