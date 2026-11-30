@@ -1,72 +1,119 @@
-name: Capture skill with Japanese font
+name: Build and verify portfolio v10
 on:
   push:
     branches: [work/gameplay-capture]
     paths: ['.github/workflows/portfolio-game-capture.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
-  skill:
+  deliver:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 9
+    permissions:
+      contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: work/portfolio-game-visuals
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
-      - run: python -m pip install playwright==1.55.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: portfolio-v9-exact-source
+          run-id: 46368917442
+          github-token: ${{ github.token }}
+          path: /tmp/source
+      - uses: actions/download-artifact@v4
+        with:
+          name: portfolio-public-skill-candidates
+          run-id: 46369179280
+          github-token: ${{ github.token }}
+          path: /tmp/skill
+      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk ffmpeg
+      - run: python -m pip install pymupdf==1.26.7 pillow==11.3.0 playwright==1.55.0
+      - name: Rebuild verified source and generate deliverables
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 5c3f9314249ab6cc3cbcfd6a10b3a1d50cb3f24f
+          cp assets/game-title.jpg /tmp/source/game-title.jpg
+          cp /tmp/skill/02-skill.jpg /tmp/source/game-skill.jpg
+          python -m py_compile tools/rebuild-portfolio-visuals.py
+          python tools/rebuild-portfolio-visuals.py /tmp/source /tmp/output
+          cp /tmp/source/game-skill.jpg assets/
+          cp /tmp/output/{reel-poster.webp,selected-works.mp4} assets/
+          cp /tmp/output/portfolio-v10.pdf .
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root=Path('.')
+          files=['assets/game-title.jpg','assets/game-skill.jpg','assets/reel-poster.webp','assets/selected-works.mp4','portfolio-v10.pdf']
+          receipt='\n'.join(hashlib.sha256(Path(x).read_bytes()).hexdigest()+'  '+x for x in files)+'\n'
+          Path('portfolio-v10.sha256').write_text(receipt)
+          Path('README.md').write_text("""# Creative Portfolio
+
+          Selected Works 2026 — v10. Static site for GitHub Pages, main / root. No paid dependencies.
+
+          Public game title and battle screenshots were captured at 1600x900 in the player channel on 2026-11-30. The battle was staged with QA-only starting conditions; the cut-in is actual engine output. Source captures: runs 46367969099 and 46369179280. Original v9 PDF and reel recovered in run 46368917442; v9 base commit c96221c1eab6296293df6c02cfff8388f9bf9ce3. Original PDF parts are retained unchanged for preservation. The v10 PDF is a direct download, without JavaScript reconstruction.
+
+          Reproducible visual build: tools/rebuild-portfolio-visuals.py. See portfolio-v10.sha256 for verified deliverables. Showreel is a still-image edit, not a gameplay recording. No unpublished CG/BGM or private source. noindex is a crawler hint, not an access restriction.
+          """.replace('\n          ','\n'))
+          PY
+          sha256sum -c portfolio-v10.sha256
       - run: python -m playwright install chromium
-      - name: Observe actual animation immediately after skill command
+      - name: Verify responsive portfolio, video and PDF download
         shell: bash
         run: |
-          mkdir -p captures
-          cat > /tmp/skill.py <<'PY'
+          set -euo pipefail
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
+          trap 'kill $!' EXIT
+          sleep 1
+          python - <<'PY'
           from playwright.sync_api import sync_playwright
           from pathlib import Path
-          import json, hashlib
-          out=Path('captures')
-          url='https://celticmusic-nagoya.github.io/the-windbound-oath/'
-          records=[]
-          def capture(p,name,note):
-              assert p.evaluate("window.WINDBOUND_DEV === false")
-              data=p.screenshot(type='jpeg',quality=92)
-              (out/(name+'.jpg')).write_bytes(data)
-              records.append(dict(name=name,note=note,sha256=hashlib.sha256(data).hexdigest(),url=p.url,viewport=p.viewport_size))
-              (out/'receipt.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+          import hashlib
           with sync_playwright() as pw:
               b=pw.chromium.launch()
-              p=b.new_page(viewport={'width':1600,'height':900},device_scale_factor=1)
-              p.goto(url,wait_until='domcontentloaded',timeout=60000)
-              p.get_by_role('button',name='NEW GAME',exact=True).click(timeout=60000)
-              p.wait_for_function("typeof LoadCoordinator !== 'undefined' && LoadCoordinator.phase==='READY'",timeout=60000)
-              p.evaluate("closeDialogue();storyStage=12;startRaiderBattle()")
-              p.wait_for_function("document.body.classList.contains('raiderBattleMode') && !battleCommandLocked('raider')",timeout=30000)
-              p.evaluate('document.fonts.ready')
-              p.wait_for_timeout(1000)
-              p.evaluate("rbTP=30;updateRaider()")
-              skill=p.locator('#rbSkill')
-              if not skill.is_visible(): p.locator('#rbCommandToggle').click(timeout=8000)
-              skill.click(timeout=8000)
-              p.keyboard.press('Enter')
-              # Previous failure: command locked immediately after Enter; do not attempt a second command while animation runs.
-              p.wait_for_function("!!document.querySelector('.skillCutin') || (typeof rbActor!=='undefined' && rbActor==='fiona' && !battleCommandLocked('raider'))",timeout=12000)
-              if not p.locator('.skillCutin').count():
-                  guard=p.locator('#rbGuard')
-                  if not guard.is_visible(): p.locator('#rbCommandToggle').click(timeout=3000)
-                  guard.click(timeout=3000)
-              p.locator('.skillCutin').wait_for(state='visible',timeout=5000)
-              p.wait_for_timeout(120)
-              capture(p,'01-skill','Public player renderer; isolated QA-seeded battle and TP; actual skill input and animation, not a normal playthrough')
-              p.wait_for_timeout(220)
-              if p.locator('.skillCutin').is_visible(): capture(p,'02-skill','Same actual animation, later frame')
+              for w,h in [(1440,900),(390,844)]:
+                  p=b.new_page(viewport={'width':w,'height':h},accept_downloads=True)
+                  errors=[]
+                  p.on('pageerror',lambda err:errors.append(str(err)))
+                  p.goto('http://127.0.0.1:8765/',wait_until='networkidle')
+                  for file in ['game-title.jpg','game-skill.jpg']:
+                      loc=p.locator('img[src="assets/'+file+'"]')
+                      assert loc.count()==1
+                      loc.scroll_into_view_if_needed()
+                      p.wait_for_function('(file)=>{const i=document.querySelector(\'img[src="assets/\'+file+\'"]\');return i.complete&&i.naturalWidth===1600&&i.naturalHeight===900}',arg=file)
+                  assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+                  p.locator('a[href="assets/game-skill.jpg"]').click()
+                  assert p.locator('dialog[open]').count()==1 or p.locator('[role="dialog"]:visible').count()>=1
+                  p.keyboard.press('Escape')
+                  v=p.locator('video').first
+                  v.scroll_into_view_if_needed()
+                  v.evaluate('(v)=>{v.muted=true;v.play()}')
+                  p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
+                  assert abs(v.evaluate('(v)=>v.duration')-16)<.1
+                  p.goto('http://127.0.0.1:8765/portfolio.html')
+                  with p.expect_download() as d: p.locator('a[download]').click()
+                  assert hashlib.sha256(Path(d.value.path()).read_bytes()).hexdigest()==hashlib.sha256(Path('portfolio-v10.pdf').read_bytes()).hexdigest()
+                  assert not errors,errors
+                  p.goto('http://127.0.0.1:8765/',wait_until='networkidle')
+                  p.screenshot(path=f'/tmp/output/site-{w}.png',full_page=True)
+                  p.close()
               b.close()
           PY
-          python -m py_compile /tmp/skill.py
-          python /tmp/skill.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-public-skill-candidates
-          path: captures/
+          name: portfolio-v10-review
+          path: /tmp/output/
           retention-days: 3
           if-no-files-found: error
+      - name: Commit verified deliverables only
+        run: |
+          set -euo pipefail
+          git add assets/game-skill.jpg assets/reel-poster.webp assets/selected-works.mp4 portfolio-v10.pdf portfolio-v10.sha256 README.md
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Build verified portfolio v10 PDF and showreel'
+          git push origin HEAD:work/portfolio-game-visuals
