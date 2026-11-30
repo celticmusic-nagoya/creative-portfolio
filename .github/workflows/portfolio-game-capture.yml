@@ -1,4 +1,4 @@
-name: Verify deployed portfolio v10
+name: Portfolio game production case QA
 on:
   push:
     branches: [work/gameplay-capture]
@@ -6,75 +6,78 @@ on:
 permissions:
   contents: read
 jobs:
-  live:
+  review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 71304bf96c1085de96782785adb7b1710aceb38f
+          ref: d9ee279532f96628f58717432424cbc8f5da9088
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install playwright==1.55.0
       - run: python -m playwright install chromium
-      - name: Verify live bytes and actual player interactions
+      - name: Check integrity, navigation, layout and public references
         shell: bash
         run: |
+          set -euo pipefail
+          sha256sum -c portfolio-v10.sha256
           mkdir -p evidence
+          python -m http.server 8765 --bind 127.0.0.1 >/tmp/server.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          sleep 1
           python - <<'PY'
           from playwright.sync_api import sync_playwright
           from pathlib import Path
-          import hashlib,json,urllib.request
-          base='https://celticmusic-nagoya.github.io/creative-portfolio/'
-          sha=lambda data:hashlib.sha256(data).hexdigest()
-          receipt={'url':base,'source_commit':'71304bf96c1085de96782785adb7b1710aceb38f','assets':{},'browsers':[]}
-          for line in Path('portfolio-v10.sha256').read_text().splitlines():
-              expected,path=line.split()
-              with urllib.request.urlopen(base+path,timeout=30) as r:
-                  assert r.status==200
-                  actual=sha(r.read())
-              assert actual==expected,(path,actual,expected)
-              receipt['assets'][path]=actual
+          from concurrent.futures import ThreadPoolExecutor
+          import json, urllib.request, urllib.error, urllib.parse
+          results={'viewport':[],'links':[]}
           with sync_playwright() as pw:
               b=pw.chromium.launch()
-              for w,h in [(1440,900),(390,844)]:
-                  p=b.new_page(viewport={'width':w,'height':h},accept_downloads=True,has_touch=w<500,is_mobile=w<500)
+              for w,h in [(1440,900),(390,844),(320,740)]:
+                  p=b.new_page(viewport={'width':w,'height':h},is_mobile=w<500,has_touch=w<500)
                   errors=[]
                   p.on('pageerror',lambda e:errors.append(str(e)))
-                  p.goto(base,wait_until='networkidle',timeout=45000)
-                  for file in ['game-title.jpg','game-skill.jpg']:
-                      loc=p.locator('img[src="assets/'+file+'"]')
-                      assert loc.count()==1
-                      loc.scroll_into_view_if_needed()
-                      loc.evaluate('(i)=>i.decode()')
-                      assert loc.evaluate('(i)=>i.naturalWidth===1600&&i.naturalHeight===900')
+                  p.goto('http://127.0.0.1:8765/',wait_until='networkidle')
+                  links=p.locator('a[href]').evaluate_all('(xs)=>[...new Set(xs.map(x=>x.getAttribute("href")))]')
+                  assert p.evaluate('Array.from(document.querySelectorAll("a[href^=\\x22#\\x22]")).every(a=>document.getElementById(a.hash.slice(1)))')
+                  p.locator('.hero a[href="#windbound"]').click()
+                  p.locator('#windbound .game-case summary').click()
+                  assert p.locator('#windbound details[open]').count()==1
+                  assert p.locator('.game-case-steps>div').count()==3
+                  assert p.locator('.case-proof a').count()==2
                   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
-                  p.locator('a[href="assets/game-skill.jpg"]').click()
-                  assert p.locator('dialog[open]').count()==1 or p.locator('[role="dialog"]:visible').count()>=1
-                  p.keyboard.press('Escape')
-                  v=p.locator('video').first
-                  v.scroll_into_view_if_needed()
-                  v.evaluate('async(v)=>{v.muted=true;await v.play()}')
-                  p.wait_for_function('document.querySelector("video").currentTime>0.2',timeout=15000)
-                  video=v.evaluate('(v)=>({src:v.currentSrc,duration:v.duration,time:v.currentTime})')
-                  assert abs(video['duration']-16)<.1
-                  p.goto(base+'portfolio.html')
-                  with p.expect_download() as d: p.locator('a[download]').click()
-                  assert sha(Path(d.value.path()).read_bytes())==receipt['assets']['portfolio-v10.pdf']
+                  p.locator('.game-case').scroll_into_view_if_needed()
+                  p.screenshot(path=f'evidence/case-{w}.png')
                   assert not errors,errors
-                  p.goto(base,wait_until='networkidle')
-                  p.screenshot(path=f'evidence/live-{w}.png',full_page=True)
-                  receipt['browsers'].append({'viewport':[w,h],'image_zoom':'PASS','download':'PASS','video':video,'page_errors':errors})
+                  results['viewport'].append({'width':w,'overflow':False,'case_open':True,'errors':errors})
                   p.close()
               b.close()
-          Path('evidence/receipt.json').write_text(json.dumps(receipt,indent=2))
-          print(json.dumps(receipt,indent=2))
+          def check(u):
+              if not u.startswith('https://'): return None
+              try:
+                  req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=12) as r:
+                      data=r.read(3000000)
+                      anchor=urllib.parse.urlsplit(u).fragment
+                      # Anchor fragments on our HTML sites only; GitHub/YouTube may use client rendering.
+                      anchor_ok=None
+                      if anchor and 'celticmusic-nagoya.github.io' in u:
+                          anchor_ok=('id="'+anchor+'"' in data.decode('utf-8',errors='ignore') or "id='"+anchor+"'" in data.decode('utf-8',errors='ignore'))
+                      return {'url':u,'status':r.status,'anchor_ok':anchor_ok}
+              except Exception as e: return {'url':u,'status':'UNVERIFIED','reason':str(e)[:150]}
+          with ThreadPoolExecutor(max_workers=6) as pool:
+              results['links']=[x for x in pool.map(check,links) if x]
+          Path('evidence/receipt.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          print(json.dumps(results,ensure_ascii=False,indent=2))
+          assert all(x['status']==200 and x.get('anchor_ok') is not False for x in results['links'] if 'celticmusic-nagoya.github.io' in x['url'])
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-v10-live-qa
+          name: portfolio-production-case-qa
           path: evidence/
           retention-days: 3
-          if-no-files-found: error
+          if-no-files-found: warn
