@@ -1,7 +1,7 @@
 # Creative Portfolio
 
-Selected Works 2026. Static site for GitHub Pages, main / root. No paid dependencies.
+Selected Works 2026 — v10. Static site for GitHub Pages, main / root. No paid dependencies.
 
-PDF: exact v9 publication-package PDF is reconstructed from nine base64 parts only on request, then SHA-256 verified (`9314241211a8a09e6a9f11c1b998ad15c1d3eb6439275cbc1fc8bf5b3e9e1d2b`). HTTPS and JavaScript required. Do not edit the parts individually.
+Public game title and battle screenshots were captured at 1600x900 in the player channel on 2026-11-30. The battle was staged with QA-only starting conditions; the cut-in is actual engine output. Source captures: runs 46367969099 and 46369179280. Original v9 PDF and reel recovered in run 46368917442; v9 base commit c96221c1eab6296293df6c02cfff8388f9bf9ce3. Original PDF parts are retained unchanged for preservation. The v10 PDF is a direct download, without JavaScript reconstruction.
 
-Only public-scope selected works; archived game screenshot and static-image showreel are labeled. No unapproved CG/BGM or private source. noindex is a crawler hint, not an access restriction.
+Reproducible visual build: tools/rebuild-portfolio-visuals.py. See portfolio-v10.sha256 for verified deliverables. Showreel is a still-image edit, not a gameplay recording; WebM and MP4 sources are provided. No unpublished CG/BGM or private source. noindex is a crawler hint, not an access restriction.
