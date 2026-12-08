@@ -1,4 +1,4 @@
-name: Portfolio v12 bounded visual source review
+name: Portfolio v12 current copy and music evidence QA
 on:
   push:
     branches:
@@ -6,62 +6,98 @@ on:
 permissions:
   contents: read
 jobs:
-  visual-source-review:
+  review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 16658febf84523fae10902aaa6c3e362ea32158e
+          ref: 9e758b73c9489576f5aa2e8715c567500a633f1c
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Recover only fixed public review image bytes
+      - name: Exact candidate and browser setup
         run: |
-          test "$(git rev-parse HEAD)" = 16658febf84523fae10902aaa6c3e362ea32158e
-          test "$(git hash-object index.html)" = cc0aae7add05909bafaffb80b5353be17667d183
-          python -m pip install Pillow==11.3.0
+          test "$(git rev-parse HEAD)" = 9e758b73c9489576f5aa2e8715c567500a633f1c
+          test "$(git hash-object index.html)" = f5fa1eeb542f4d7ed9a21442ef51586d0a0d62c4
+          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps chromium
+      - name: Actual browser and public music checks
+        run: |
+          mkdir -p qa-output
+          python -m http.server 8765 --bind 127.0.0.1 > qa-output/server.log 2>&1 &
           python - <<'PY'
-          import json, hashlib, shutil, urllib.request
+          import json, hashlib, urllib.request, time
           from pathlib import Path
-          from PIL import Image
+          from playwright.sync_api import sync_playwright
           out=Path('qa-output')
-          (out/'map-review').mkdir(parents=True)
-          (out/'site-source'/'assets').mkdir(parents=True)
-          ref='348e4c309f9e06b9a4570d43b0dc434c3c85533d'
-          root='https://raw.githubusercontent.com/celticmusic-nagoya/the-windbound-oath/'+ref+'/assets/candidates/lind/'
-          targets=[
-            ('c13-junction-three-view.jpg','windwaiting-cliff-c13/junction/C13-junction-three-view-clay.jpg','11b42fc375b78beedfc92dc206cac96cb4ef287f0d6439819df1dca768d4647c'),
-            ('method-e-pbr-compare.jpg','windwaiting-cliff-c11/method-e/compare/D4_vs_E_pbr_oblique.jpg','1ca275627729291c44353b7629d4e67afb127ebc2b087afbcd61dba229f976af'),
-            ('method-e-clay.jpg','windwaiting-cliff-c11/method-e/clay/E_clay_oblique.jpg','88ab54780eea15938a19955385da9ab1a8ce0f99fa33f9e72fa540b03809f779'),
-          ]
-          records=[]
-          for name,path,expected in targets:
-              with urllib.request.urlopen(root+path,timeout=30) as resp:
-                  raw=resp.read(12_000_001)
-              assert len(raw)<=12_000_000 and hashlib.sha256(raw).hexdigest()==expected,name
-              dest=out/'map-review'/name
-              dest.write_bytes(raw)
-              with Image.open(dest) as im:
-                  im.load()
-                  size=im.size
-                  im=im.convert('RGB')
-                  im.thumbnail((1800,1400),Image.Resampling.LANCZOS)
-                  opt=dest.with_suffix('.webp')
-                  im.save(opt,'WEBP',quality=90,method=6)
-              with Image.open(opt) as im:
-                  im.load()
-                  optimized_size=im.size
-              records.append(dict(source_commit=ref,source_path=path,source_sha256=expected,source_bytes=len(raw),source_size=size,derivative=opt.name,derivative_sha256=hashlib.sha256(opt.read_bytes()).hexdigest(),derivative_bytes=opt.stat().st_size,derivative_size=optimized_size,status='WIP_REVIEW_ONLY'))
-              print('VERIFIED',name,size,len(raw),opt.name,opt.stat().st_size,flush=True)
-          for path in ['index.html','assets/learning.webp','assets/game-site.webp']:
-              shutil.copy2(path,out/'site-source'/path)
-          (out/'manifest.json').write_text(json.dumps({'portfolio_head':'16658febf84523fae10902aaa6c3e362ea32158e','scope':'existing public candidate renders, local review only, no portfolio registration','images':records},indent=2))
+          results=[]
+          def check(name,ok):
+              results.append(dict(check=name,passed=bool(ok)))
+              print(name,'PASS' if ok else 'FAIL',flush=True)
+          def get(url):
+              with urllib.request.urlopen(url,timeout=35) as r:
+                  return r.read()
+          artist='https://celticmusic-nagoya.github.io/yuki-vael/'
+          for _ in range(20):
+              try:
+                  get('http://127.0.0.1:8765/')
+                  break
+              except Exception:
+                  time.sleep(.4)
+          with sync_playwright() as p:
+              b=p.chromium.launch()
+              for w,h in [(1440,900),(390,844),(320,800),(800,360)]:
+                  page=b.new_page(viewport=dict(width=w,height=h),is_mobile=w<=390,has_touch=w<=390)
+                  errors=[]
+                  page.on('pageerror',lambda e:errors.append(str(e)))
+                  page.goto('http://127.0.0.1:8765/',wait_until='load')
+                  page.evaluate("Promise.all([...document.images].filter(i=>i.id!=='dialog-image').map(i=>{i.loading='eager';return i.decode()}))")
+                  check(f'{w} overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+                  check(f'{w} village and forest','リルド村' in page.locator('#map').inner_text() and 'モスの森' in page.locator('#map').inner_text())
+                  check(f'{w} cliff collapsed',not page.locator('#cliff-study').evaluate('(e)=>e.open'))
+                  page.locator('#cliff-study summary').click()
+                  check(f'{w} cliff expands',page.locator('#cliff-study').evaluate('(e)=>e.open'))
+                  check(f'{w} music',page.locator('#music').get_by_text('公開7曲を試聴',exact=False).is_visible())
+                  check(f'{w} event evidence','KITTE名古屋' in page.locator('#web-operations').inner_text() and '出演予定｜JR東海' in page.locator('#web-operations').inner_text())
+                  check(f'{w} handover',page.locator('#learning-app').get_by_text('実際に教材データを引き継ぎました。',exact=False).is_visible())
+                  check(f'{w} image decode',page.evaluate("[...document.images].filter(i=>i.id!=='dialog-image').every(i=>i.complete&&i.naturalWidth>0)"))
+                  check(f'{w} anchors',page.evaluate("[...document.links].filter(a=>a.getAttribute('href').startsWith('#')).every(a=>document.getElementById(a.hash.slice(1)))"))
+                  zoom=page.locator('.zoom').first
+                  zoom.click()
+                  check(f'{w} dialog',page.locator('#image-dialog').evaluate('(e)=>e.open'))
+                  page.keyboard.press('Escape')
+                  check(f'{w} focus',zoom.evaluate('(e)=>e===document.activeElement'))
+                  check(f'{w} js',not errors)
+                  page.close()
+              page=b.new_page(viewport=dict(width=1440,height=900))
+              page.goto(artist,wait_until='networkidle',timeout=45000)
+              catalog=json.loads(page.locator('#catalog').text_content())
+              check('live catalog 7',len(catalog)==7)
+              records=[]
+              for t in catalog:
+                  raw=get(artist+t['file'])
+                  check('live bytes '+t['id'],len(raw)==t['bytes'] and hashlib.sha256(raw).hexdigest()==t['sha256'] and raw[:4]==b'OggS')
+                  records.append(dict(id=t['id'],title=t['title'],bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),source=artist+t['file']))
+              for index in [0,2,4]:
+                  page.locator(f'.track-button[data-index="{index}"]').click()
+                  page.wait_for_function("document.querySelector('audio').currentTime>.2&&!document.querySelector('audio').paused",timeout=20000)
+                  check('actual play '+catalog[index]['id'],page.locator('#now-title').inner_text()==catalog[index]['title'])
+                  page.locator('#audio').evaluate('(e)=>e.pause()')
+              page.evaluate('document.fonts.ready')
+              page.locator('.music-layout').screenshot(path=str(out/'artist-music-desktop.png'),animations='disabled')
+              page.close()
+              b.close()
+          (out/'results.json').write_text(json.dumps(results,indent=2))
+          (out/'public-audio-manifest.json').write_text(json.dumps(records,indent=2))
+          assert all(x['passed'] for x in results)
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: portfolio-v12-public-map-source-review
+          name: portfolio-v12-current-music-qa
           path: qa-output
           retention-days: 7
-          if-no-files-found: error
+          if-no-files-found: warn
