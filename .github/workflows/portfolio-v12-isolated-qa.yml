@@ -11,6 +11,9 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -18,6 +21,7 @@ jobs:
         run: |
           test "$(git hash-object index.html)" = 487f7914692dfe5acb4e7e7c1e02dd68f4d496d1
           git diff --exit-code 21bea52af0eedf4f116eda57e4404b56b4be83b6 -- index.html assets portfolio.html
+          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
           python -m pip install playwright==1.55.0
           python -m playwright install --with-deps chromium
       - name: Browser checks
