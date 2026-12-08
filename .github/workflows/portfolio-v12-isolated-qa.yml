@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 31b1668abaec8b78daad1b450172d2cff5fbc374
+          ref: 16658febf84523fae10902aaa6c3e362ea32158e
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -21,8 +21,8 @@ jobs:
       - name: Verify exact candidate and install test tools
         id: browser_setup
         run: |
-          test "$(git hash-object index.html)" = 78dbe7fce5278e4c0206486098ddc9a52a1ffe9e
-          test "$(git rev-parse HEAD)" = 31b1668abaec8b78daad1b450172d2cff5fbc374
+          test "$(git hash-object index.html)" = cc0aae7add05909bafaffb80b5353be17667d183
+          test "$(git rev-parse HEAD)" = 16658febf84523fae10902aaa6c3e362ea32158e
           git diff --exit-code 2ea3ad0b5161df1fe39a2288b15000560b539fb0 -- assets portfolio.html
           sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
           python -m pip install playwright==1.55.0
@@ -71,6 +71,8 @@ jobs:
                   page.locator('#map').screenshot(path=f'qa-output/map-{width}.png')
                   page.locator('#characters').screenshot(path=f'qa-output/characters-{width}.png')
                   page.locator('#music').screenshot(path=f'qa-output/music-{width}.png')
+                  check(f'{width}: education handover visible',page.locator('#learning-app').get_by_text('実際に教材データを引き継ぎました。',exact=False).is_visible())
+                  page.locator('#learning-app').screenshot(path=f'qa-output/learning-{width}.png')
                   check(f'{width}: obsolete media absent',page.locator('video').count()==0 and not page.locator('main').get_by_text('旧版PDF').count())
                   page.locator('#web-operations').scroll_into_view_if_needed()
                   page.screenshot(path=f'qa-output/web-{width}.png')
