@@ -1,113 +1,102 @@
-name: Portfolio approved first intake exact reconstruction and registration
+name: Portfolio five approved images integration review
 on:
   push:
     branches: [qa/portfolio-v12-browser-20261208]
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  register:
+  review:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    permissions:
-      contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ffb04229415ac6df138661e20d6ba0dae0e1c3c4
+          ref: 3f31a3fdac1a8c399bebd9a6a98cd5dc9332f70e
           persist-credentials: false
-          fetch-depth: 1
-      - uses: actions/checkout@v4
-        with:
-          repository: celticmusic-nagoya/the-windbound-oath
-          ref: 6ae52ac473e0c0acb43f7a311b4ee36299a79072
-          path: shared-tool
-          sparse-checkout: tools/binary_registry
-          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Reconstruct only five approved hashes from existing public review artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Pinned candidate setup
         run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = ffb04229415ac6df138661e20d6ba0dae0e1c3c4
-          test "$(git -C shared-tool rev-parse HEAD)" = 6ae52ac473e0c0acb43f7a311b4ee36299a79072
-          test "$(git -C shared-tool hash-object tools/binary_registry/twoput.py)" = ad613bbcd489481a84cda9f93dd483ddb7021021
-          python -m pip install Pillow==12.3.0
-          mkdir -p qa-output
+          test "$(git rev-parse HEAD)" = 3f31a3fdac1a8c399bebd9a6a98cd5dc9332f70e
+          test "$(git hash-object index.html)" = e2510970ec8b4e135d8f8c68520638567882e057
+          test "$(git diff --name-only 35f9925c74771a072c53a1c74b3130e069459b8a HEAD)" = index.html
+          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+          python -m pip install playwright==1.55.0 Pillow==11.3.0
+          python -m playwright install --with-deps chromium
+      - name: Actual browser, scope and portable review package
+        run: |
+          mkdir -p qa-output/site/assets
+          python -m http.server 8765 --bind 127.0.0.1 > qa-output/server.log 2>&1 &
           python - <<'PY'
-          import io, os, json, hashlib, zipfile, urllib.request, pathlib
-          from PIL import Image, features
-          from PIL import __version__
-          out=pathlib.Path('qa-output')
-          assert __version__=='12.3.0' and features.version('webp')=='1.6.0', (__version__,features.version('webp'))
-          batches=[
-            ('celticmusic-nagoya/creative-portfolio',16130145305,'f42b6f513c110756f6dc59eb272829c01dc520371affe106086a5886d01f19be',[
-              ('artist-music-desktop.png',90,'8f163178b4b2fb4d93af45dd6f03ff8955b726dabbd615aff8547406f6c48563',43470,'https://celticmusic-nagoya.github.io/yuki-vael/#music')]),
-            ('celticmusic-nagoya/creative-portfolio',16121312685,'972b2dd811c952982f0241468498ef0eb275774f6c3f570ad21466158cd2db36',[
-              ('public-captures/banna-beag-village.png',91,'52d82d142a2269a15195d034f09df6e1eb3d2c0b7bb5d2f557343f51aa5fe468',436076,'https://celticmusic-nagoya.github.io/banna-beag/'),
-              ('public-captures/glendalough-mobile.png',91,'6b9067366b05d886565303eca5db8c4b071b1372d47490b6b94cd59396edc470',16152,'https://celticmusic-nagoya.github.io/glendalough/#utsuwa-kurashi-live')]),
-            ('celticmusic-nagoya/the-windbound-oath',15244266987,'63798effe249faaefca5e1a0a6a3b7d6fe3fb0779123bdd5be9f2288f8042fe9',[
-              ('v94_matched.png',90,'11aa5053ad5b9d8bb30697d49bcb3ce0dc0aae23f8d53dc9e231b162ea36af0c',107062,'https://github.com/celticmusic-nagoya/the-windbound-oath/pull/482#issuecomment-7232458127'),
-              ('v94_player_eye.png',90,'ab2bc4ddba156811f1fe2c57750010bb53aec03309294f61eee38267604b189f',89694,'https://github.com/celticmusic-nagoya/the-windbound-oath/pull/482#issuecomment-7232458127')])]
-          entries=[]; failures=[]
-          # Never forward the repository token to signed external artifact storage.
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs):return None
-          opener=urllib.request.build_opener(NoRedirect())
-          for repo,artifact,archive_sha,files in batches:
+          import hashlib,json,shutil,time,urllib.request
+          from pathlib import Path
+          from PIL import Image
+          from playwright.sync_api import sync_playwright
+          out=Path('qa-output')
+          paths=['assets/learning.webp','assets/game-site.webp']
+          rec=json.loads(Path('.binreg/receipts/20261208-a5d6932afc291a71.json').read_text())
+          results=[]
+          def check(name,ok):
+              results.append({'check':name,'passed':bool(ok)})
+              print(name,'PASS' if ok else 'FAIL',flush=True)
+          for f in rec['files']:
+              path=f['dest']; raw=Path(path).read_bytes()
+              check('sha '+path,hashlib.sha256(raw).hexdigest()==f['sha256'] and len(raw)==f['size'])
+              with Image.open(path) as im:
+                  im.load(); print('DIMENSIONS',path,im.size)
+              paths.append(path)
+          check('approved count',len(rec['files'])==5 and not rec['automerge'])
+          for p in paths+['index.html']: shutil.copy2(p,out/'site'/p)
+          for _ in range(20):
               try:
-                  url=f'https://api.github.com/repos/{repo}/actions/artifacts/{artifact}/zip'
-                  req=urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','User-Agent':'binreg-exact-intake'})
-                  try:
-                      with opener.open(req,timeout=45) as r: raw=r.read(20_000_001)
-                  except urllib.error.HTTPError as e:
-                      if e.code not in (301,302,303,307,308):raise RuntimeError(f'archive HTTP {e.code}') from None
-                      loc=e.headers['Location']
-                      assert loc.startswith('https://')
-                      with urllib.request.urlopen(loc,timeout=45) as r:raw=r.read(20_000_001)
-                  assert len(raw)<=20_000_000 and hashlib.sha256(raw).hexdigest()==archive_sha,'archive hash'
-                  z=zipfile.ZipFile(io.BytesIO(raw))
-                  assert z.testzip() is None
-                  for name,q,h,n,source in files:
-                      im=Image.open(io.BytesIO(z.read(name))).convert('RGB')
-                      path=out/(h[:20]+'.webp')
-                      im.save(path,'WEBP',quality=q,method=6)
-                      assert path.stat().st_size==n and hashlib.sha256(path.read_bytes()).hexdigest()==h, name+' derivative hash'
-                      with Image.open(path) as check: check.load()
-                      entries.append(dict(src=str(path.resolve()),dest='assets/'+path.name,sha256=h,size=n,approval='approved',approval_ref='https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701',rights='Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.',source=source))
-                      print('EXACT_APPROVED',name,n,h,flush=True)
-              except Exception as e:
-                  failures.append({'artifact':artifact,'error':str(e)[:200]})
-                  print('BLOCKED_ARTIFACT',artifact,type(e).__name__,str(e)[:200],flush=True)
-          req=dict(schema='binreg/1',repo='celticmusic-nagoya/creative-portfolio',base='main',branch='asset/portfolio-v12-first-intake-20261208',agent='chatgpt',task='PORTFOLIO-V12-APPROVED-INTAKE-20261208',message='assets: register director-approved exact portfolio derivatives',pr=dict(open=False,automerge=False,title='[REVIEW ONLY / DO NOT MERGE] Portfolio v12 approved first intake'),files=entries)
-          (out/'reconstruction.json').write_text(json.dumps({'verified':entries,'failures':failures},indent=2))
-          assert entries,'no verified images'
-          # Only files that passed complete verification enter the request.
-          pathlib.Path(os.environ['RUNNER_TEMP'],'req.json').write_text(json.dumps(req))
-          print('VERIFIED_COUNT',len(entries))
+                  urllib.request.urlopen('http://127.0.0.1:8765/',timeout=2).close();break
+              except Exception:time.sleep(.4)
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              for w,h in [(1440,900),(390,844),(320,800),(800,600)]:
+                  page=browser.new_page(viewport={'width':w,'height':h},is_mobile=w<=390,has_touch=w<=390)
+                  errs=[]
+                  page.on('pageerror',lambda e:errs.append(str(e)))
+                  page.goto('http://127.0.0.1:8765/',wait_until='load')
+                  page.evaluate("Promise.all([...document.images].filter(i=>i.id!=='dialog-image').map(i=>{i.loading='eager';return i.decode()}))")
+                  check(f'{w} exact media',set(page.evaluate("[...document.images].filter(i=>i.id!=='dialog-image').map(i=>i.getAttribute('src'))"))==set(paths))
+                  check(f'{w} decoded',page.evaluate("[...document.images].filter(i=>i.id!=='dialog-image').every(i=>i.complete&&i.naturalWidth>0)"))
+                  check(f'{w} no overflow',page.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+                  check(f'{w} hero image',page.locator('.current-hero .approved-figure img').is_visible())
+                  check(f'{w} forest 2',page.locator('#forest-gallery img').count()==2)
+                  check(f'{w} music 1',page.locator('#music .approved-figure img').count()==1)
+                  check(f'{w} website 2',page.locator('#web-operations .approved-figure img').count()==2)
+                  check(f'{w} handover','実際に教材データを引き継ぎました。' in page.locator('#learning-app').inner_text())
+                  check(f'{w} anchors',page.evaluate("[...document.links].filter(a=>a.getAttribute('href').startsWith('#')).every(a=>document.getElementById(a.hash.slice(1)))"))
+                  check(f'{w} no video',page.locator('video').count()==0)
+                  check(f'{w} wip','完成版ではありません' in page.locator('#map').inner_text())
+                  check(f'{w} village pending','リルド村の画像は掲載確認後に追加' in page.locator('#map').inner_text())
+                  for i,zoom in enumerate(page.locator('.zoom').all()):
+                      zoom.click()
+                      d=page.locator('#image-dialog')
+                      check(f'{w} zoom {i}',d.evaluate('(e)=>e.open') and page.locator('#dialog-image').evaluate('(e)=>e.src')==zoom.locator('img').evaluate('(e)=>e.currentSrc'))
+                      page.keyboard.press('Escape')
+                      check(f'{w} close {i}',not d.evaluate('(e)=>e.open') and zoom.evaluate('(e)=>e===document.activeElement'))
+                  page.locator('#cliff-study summary').click()
+                  check(f'{w} cliff',page.locator('#cliff-study').evaluate('(e)=>e.open'))
+                  page.locator('#cliff-study summary').click()
+                  check(f'{w} no JS error',not errs)
+                  page.evaluate('window.scrollTo(0,0)')
+                  page.screenshot(path=str(out/f'hero-{w}.png'),animations='disabled')
+                  for sel,name in [('#map','map'),('#music','music'),('#web-operations','web')]:
+                      page.locator(sel).screenshot(path=str(out/f'{name}-{w}.png'),animations='disabled')
+                  page.close()
+              browser.close()
+          (out/'results.json').write_text(json.dumps(results,indent=2))
+          print('TOTAL',sum(x['passed'] for x in results),len(results))
+          assert all(x['passed'] for x in results)
           PY
-      - name: Register verified bytes only using existing pinned binreg (no PR or merge)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: |
-          set -euo pipefail
-          test "$(git ls-remote https://github.com/celticmusic-nagoya/creative-portfolio refs/heads/main | cut -f1)" = ffb04229415ac6df138661e20d6ba0dae0e1c3c4
-          git config --global http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
-          T=shared-tool/tools/binary_registry/twoput.py
-          python "$T" probe --repo celticmusic-nagoya/creative-portfolio --write-test | tee "$RUNNER_TEMP/probe.json"
-          python "$T" push "$RUNNER_TEMP/req.json" --transport git --no-pr | tee qa-output/registration.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-v12-approved-intake-evidence
-          path: |
-            qa-output/reconstruction.json
-            qa-output/registration.json
+          name: portfolio-v12-five-assets-review
+          path: qa-output
           retention-days: 3
-          if-no-files-found: warn
+          if-no-files-found: error
