@@ -1,31 +1,53 @@
-name: Portfolio review soundtrack retrieval
+name: Portfolio existing public destination verification
 on:
   push:
-    branches:
-      - qa/portfolio-v12-browser-20261208
+    branches: [qa/portfolio-v12-browser-20261208]
 permissions:
   contents: read
 jobs:
-  sound-source:
+  links:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
-      - name: Retrieve already public soundtrack and verify exact bytes
+      - name: Verify current live owned public Pages links and anchors
         run: |
           mkdir -p qa-output
           python - <<'PY'
-          import urllib.request, hashlib, json
+          from urllib.request import Request,urlopen
+          from html.parser import HTMLParser
+          import json
           from pathlib import Path
-          base='https://raw.githubusercontent.com/celticmusic-nagoya/yuki-vael/da2f643f2aea7ed3cab354ad67b507e3fd33238a/'
-          path='music/D09-The-Silver-Grove.ogg'
-          raw=urllib.request.urlopen(base+path,timeout=35).read(1300000)
-          assert len(raw)==1282017 and raw[:4]==b'OggS' and hashlib.sha256(raw).hexdigest()=='67fac3123ba2a3d894fc8f48570b08f9c3ef76e807c6ce92c6e5e75d1228fdad'
-          Path('qa-output/D09-The-Silver-Grove.ogg').write_bytes(raw)
-          Path('qa-output/manifest.json').write_text(json.dumps({'source':base+path,'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'scope':'existing public soundtrack; local director review only'},indent=2))
+          class IDs(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.ids=set()
+              def handle_starttag(self,tag,attrs):
+                  d=dict(attrs)
+                  if 'id' in d:self.ids.add(d['id'])
+          root='https://celticmusic-nagoya.github.io/'
+          targets={'the-windbound-oath-website':['','characters'],'yuki-vael':['','music','credits'],'glendalough':['','music-video','utsuwa-kurashi-live','christmas-live'],'banna-beag':['','events'],'webdesign3-drill':['']}
+          results=[]
+          for repo,anchors in targets.items():
+              url=root+repo+'/'
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Portfolio-link-QA/1.0'}),timeout=25) as r:
+                      raw=r.read(5_000_001)
+                      assert len(raw)<=5_000_000
+                      status=r.status; final=r.url
+                  parser=IDs(); parser.feed(raw.decode('utf-8'))
+                  for a in anchors:
+                      ok=status==200 and (not a or a in parser.ids)
+                      row={'url':url+('#'+a if a else ''),'final':final,'http':status,'anchor_exists':not a or a in parser.ids,'result':'PASS' if ok else 'FAIL'}
+                      results.append(row); print(json.dumps(row),flush=True)
+              except Exception as e:
+                  for a in anchors:
+                      results.append({'url':url+('#'+a if a else ''),'result':'BLOCKED','error':str(e)})
+          Path('qa-output/owned-links.json').write_text(json.dumps(results,indent=2))
+          assert all(x['result']=='PASS' for x in results),results
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: portfolio-public-soundtrack-source
+          name: portfolio-owned-link-qa
           path: qa-output
           retention-days: 3
           if-no-files-found: error
