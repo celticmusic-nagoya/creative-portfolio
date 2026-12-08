@@ -1,4 +1,4 @@
-name: Portfolio v12 isolated browser QA
+name: Portfolio v12 bounded visual source review
 on:
   push:
     branches:
@@ -6,97 +6,62 @@ on:
 permissions:
   contents: read
 jobs:
-  browser:
+  visual-source-review:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 16658febf84523fae10902aaa6c3e362ea32158e
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify exact candidate and install test tools
-        id: browser_setup
+      - name: Recover only fixed public review image bytes
         run: |
-          test "$(git hash-object index.html)" = cc0aae7add05909bafaffb80b5353be17667d183
           test "$(git rev-parse HEAD)" = 16658febf84523fae10902aaa6c3e362ea32158e
-          git diff --exit-code 2ea3ad0b5161df1fe39a2288b15000560b539fb0 -- assets portfolio.html
-          sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
-          python -m pip install playwright==1.55.0
-          python -m playwright install --with-deps chromium
-      - name: Browser checks
-        run: |
-          mkdir -p qa-output
-          python -m http.server 8765 --bind 127.0.0.1 > qa-output/server.log 2>&1 &
+          test "$(git hash-object index.html)" = cc0aae7add05909bafaffb80b5353be17667d183
+          python -m pip install Pillow==11.3.0
           python - <<'PY'
-          from playwright.sync_api import sync_playwright
+          import json, hashlib, shutil, urllib.request
           from pathlib import Path
-          import json, time, urllib.request
-          from urllib.parse import urlsplit
-          origin = 'http://127.0.0.1:8765/'
-          for _ in range(30):
-              try:
-                  urllib.request.urlopen(origin, timeout=2).close()
-                  break
-              except Exception:
-                  time.sleep(.5)
-          results=[]
-          def check(name, condition, detail=None):
-              results.append(dict(check=name,passed=bool(condition),detail=detail))
-              print(name, 'PASS' if condition else 'FAIL', detail or '', flush=True)
-          with sync_playwright() as p:
-              browser=p.chromium.launch()
-              for width,height in [(1440,900),(390,844),(320,800),(800,360)]:
-                  page=browser.new_page(viewport={'width':width,'height':height},is_mobile=width<=390,has_touch=width<=390)
-                  errors=[]
-                  page.on('pageerror',lambda e:errors.append(str(e)))
-                  page.goto(origin, wait_until='load')
-                  page.locator('#map').scroll_into_view_if_needed()
-                  page.locator('#web-operations').scroll_into_view_if_needed()
-                  page.evaluate("Promise.all(Array.from(document.images).filter(i=>i.id!=='dialog-image').map(i=>{i.loading='eager';return i.decode().catch(()=>null)}))")
-                  check(f'{width}: overflow',page.evaluate('document.documentElement.scrollWidth <= innerWidth'),page.evaluate('({width:innerWidth,scroll:document.documentElement.scrollWidth})'))
-                  check(f'{width}: image decode',page.evaluate("Array.from(document.images).filter(i=>i.id!=='dialog-image').every(i=>i.complete&&i.naturalWidth>0)"))
-                  check(f'{width}: anchors',page.evaluate("Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')).every(a=>document.getElementById(a.hash.slice(1)))"))
-                  check(f'{width}: work sections',page.locator('#map').count()==1 and page.locator('#characters').count()==1 and page.locator('#music').count()==1 and page.locator('#web-operations article').count()==2)
-                  zoom=page.locator('.zoom').first
-                  zoom.click()
-                  check(f'{width}: dialog opens',page.locator('#image-dialog').evaluate('(d)=>d.open'))
-                  page.keyboard.press('Escape')
-                  check(f'{width}: close and focus',not page.locator('#image-dialog').evaluate('(d)=>d.open') and zoom.evaluate('(a)=>document.activeElement===a'))
-                  page.locator('.case-detail summary').first.click()
-                  check(f'{width}: detail opens',page.locator('.case-detail').first.evaluate('(d)=>d.open'))
-                  page.locator('#map').screenshot(path=f'qa-output/map-{width}.png')
-                  page.locator('#characters').screenshot(path=f'qa-output/characters-{width}.png')
-                  page.locator('#music').screenshot(path=f'qa-output/music-{width}.png')
-                  check(f'{width}: education handover visible',page.locator('#learning-app').get_by_text('実際に教材データを引き継ぎました。',exact=False).is_visible())
-                  page.locator('#learning-app').screenshot(path=f'qa-output/learning-{width}.png')
-                  check(f'{width}: obsolete media absent',page.locator('video').count()==0 and not page.locator('main').get_by_text('旧版PDF').count())
-                  page.locator('#web-operations').scroll_into_view_if_needed()
-                  page.screenshot(path=f'qa-output/web-{width}.png')
-                  page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
-                  page.wait_for_function('window.scrollY===0')
-                  page.evaluate('document.fonts.ready')
-                  check(f'{width}: hero at top',page.locator('.hero').evaluate('(e)=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0'))
-                  page.screenshot(path=f'qa-output/hero-{width}.png')
-                  check(f'{width}: no JS errors',not errors,errors)
-                  page.close()
-              page=browser.new_page()
-              page.goto(origin)
-              links=page.evaluate("Array.from(new Set(Array.from(document.querySelectorAll('a[href]')).map(a=>a.getAttribute('href')).filter(h=>h&&!h.startsWith('#')&&!h.includes('://'))))")
-              for href in links:
-                  try:
-                      with urllib.request.urlopen(origin+href,timeout=5) as resp: check('local link '+href,resp.status==200)
-                  except Exception as e: check('local link '+href,False,str(e))
-              browser.close()
-          Path('qa-output/results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
-          assert all(r['passed'] for r in results), 'browser QA failure'
+          from PIL import Image
+          out=Path('qa-output')
+          (out/'map-review').mkdir(parents=True)
+          (out/'site-source'/'assets').mkdir(parents=True)
+          ref='348e4c309f9e06b9a4570d43b0dc434c3c85533d'
+          root='https://raw.githubusercontent.com/celticmusic-nagoya/the-windbound-oath/'+ref+'/assets/candidates/lind/'
+          targets=[
+            ('c13-junction-three-view.jpg','windwaiting-cliff-c13/junction/C13-junction-three-view-clay.jpg','11b42fc375b78beedfc92dc206cac96cb4ef287f0d6439819df1dca768d4647c'),
+            ('method-e-pbr-compare.jpg','windwaiting-cliff-c11/method-e/compare/D4_vs_E_pbr_oblique.jpg','1ca275627729291c44353b7629d4e67afb127ebc2b087afbcd61dba229f976af'),
+            ('method-e-clay.jpg','windwaiting-cliff-c11/method-e/clay/E_clay_oblique.jpg','88ab54780eea15938a19955385da9ab1a8ce0f99fa33f9e72fa540b03809f779'),
+          ]
+          records=[]
+          for name,path,expected in targets:
+              with urllib.request.urlopen(root+path,timeout=30) as resp:
+                  raw=resp.read(12_000_001)
+              assert len(raw)<=12_000_000 and hashlib.sha256(raw).hexdigest()==expected,name
+              dest=out/'map-review'/name
+              dest.write_bytes(raw)
+              with Image.open(dest) as im:
+                  im.load()
+                  size=im.size
+                  im=im.convert('RGB')
+                  im.thumbnail((1800,1400),Image.Resampling.LANCZOS)
+                  opt=dest.with_suffix('.webp')
+                  im.save(opt,'WEBP',quality=90,method=6)
+              with Image.open(opt) as im:
+                  im.load()
+                  optimized_size=im.size
+              records.append(dict(source_commit=ref,source_path=path,source_sha256=expected,source_bytes=len(raw),source_size=size,derivative=opt.name,derivative_sha256=hashlib.sha256(opt.read_bytes()).hexdigest(),derivative_bytes=opt.stat().st_size,derivative_size=optimized_size,status='WIP_REVIEW_ONLY'))
+              print('VERIFIED',name,size,len(raw),opt.name,opt.stat().st_size,flush=True)
+          for path in ['index.html','assets/learning.webp','assets/game-site.webp']:
+              shutil.copy2(path,out/'site-source'/path)
+          (out/'manifest.json').write_text(json.dumps({'portfolio_head':'16658febf84523fae10902aaa6c3e362ea32158e','scope':'existing public candidate renders, local review only, no portfolio registration','images':records},indent=2))
           PY
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: portfolio-v12-browser-qa
+          name: portfolio-v12-public-map-source-review
           path: qa-output
           retention-days: 7
+          if-no-files-found: error
