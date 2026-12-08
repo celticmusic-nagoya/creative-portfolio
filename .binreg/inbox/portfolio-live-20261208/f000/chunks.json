@@ -1,0 +1,19 @@
+{
+  "schema": "binreg/1",
+  "kind": "chunked",
+  "encoding": "base64",
+  "final": {
+    "name": "portfolio-live-probe-20261208.png",
+    "dest": "tests/binreg-fixtures/portfolio-live-probe-20261208.png",
+    "size": 73,
+    "sha256": "1d46a87d3c24e17cc412ea939c776a957dbbef39629012c34ecf4f7fb38e7d6b"
+  },
+  "parts": [
+    {
+      "n": 1,
+      "file": "part-00001.b64",
+      "size": 73,
+      "sha256": "1d46a87d3c24e17cc412ea939c776a957dbbef39629012c34ecf4f7fb38e7d6b"
+    }
+  ]
+}
