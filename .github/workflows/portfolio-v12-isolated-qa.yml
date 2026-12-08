@@ -1,53 +1,61 @@
-name: Portfolio existing public destination verification
+name: Portfolio binreg caller independent offline preflight
 on:
   push:
     branches: [qa/portfolio-v12-browser-20261208]
 permissions:
   contents: read
 jobs:
-  links:
+  caller-preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Verify current live owned public Pages links and anchors
+      - uses: actions/checkout@v4
+        with:
+          ref: 8fe41b9e584a6dbb7f9c790507ea191c99840d4f
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: celticmusic-nagoya/the-windbound-oath
+          ref: 6ae52ac473e0c0acb43f7a311b4ee36299a79072
+          path: shared-tool
+          sparse-checkout: |
+            tools/binary_registry
+            .github/workflows/binreg-reusable.yml
+          persist-credentials: false
+      - name: Verify exact caller and shared offline tests (no live writes)
+        env:
+          GIT_AUTHOR_NAME: binreg offline test
+          GIT_AUTHOR_EMAIL: binreg-test@example.invalid
+          GIT_COMMITTER_NAME: binreg offline test
+          GIT_COMMITTER_EMAIL: binreg-test@example.invalid
         run: |
+          set -eo pipefail
           mkdir -p qa-output
-          python - <<'PY'
-          from urllib.request import Request,urlopen
-          from html.parser import HTMLParser
-          import json
+          test "$(git rev-parse HEAD)" = 8fe41b9e584a6dbb7f9c790507ea191c99840d4f
+          test "$(git -C shared-tool rev-parse HEAD)" = 6ae52ac473e0c0acb43f7a311b4ee36299a79072
+          test "$(git -C shared-tool hash-object .github/workflows/binreg-reusable.yml)" = 669e327e72b50034f10b6d7a2d06e4730771f5fa
+          python3 - <<'PY'
           from pathlib import Path
-          class IDs(HTMLParser):
-              def __init__(self):
-                  super().__init__(); self.ids=set()
-              def handle_starttag(self,tag,attrs):
-                  d=dict(attrs)
-                  if 'id' in d:self.ids.add(d['id'])
-          root='https://celticmusic-nagoya.github.io/'
-          targets={'the-windbound-oath-website':['','characters'],'yuki-vael':['','music','credits'],'glendalough':['','music-video','utsuwa-kurashi-live','christmas-live'],'banna-beag':['','events'],'webdesign3-drill':['']}
-          results=[]
-          for repo,anchors in targets.items():
-              url=root+repo+'/'
-              try:
-                  with urlopen(Request(url,headers={'User-Agent':'Portfolio-link-QA/1.0'}),timeout=25) as r:
-                      raw=r.read(5_000_001)
-                      assert len(raw)<=5_000_000
-                      status=r.status; final=r.url
-                  parser=IDs(); parser.feed(raw.decode('utf-8'))
-                  for a in anchors:
-                      ok=status==200 and (not a or a in parser.ids)
-                      row={'url':url+('#'+a if a else ''),'final':final,'http':status,'anchor_exists':not a or a in parser.ids,'result':'PASS' if ok else 'FAIL'}
-                      results.append(row); print(json.dumps(row),flush=True)
-              except Exception as e:
-                  for a in anchors:
-                      results.append({'url':url+('#'+a if a else ''),'result':'BLOCKED','error':str(e)})
-          Path('qa-output/owned-links.json').write_text(json.dumps(results,indent=2))
-          assert all(x['result']=='PASS' for x in results),results
+          import json
+          p=Path('.github/workflows/binreg.yml')
+          s=p.read_text()
+          checks={
+              'non_main_push': "branches-ignore: [main, master, gh-pages]" in s,
+              'inbox_paths_only': s.count("paths: ['.binreg/**']")==2,
+              'no_cancel': 'cancel-in-progress: false' in s,
+              'expected_reusable': 'uses: celticmusic-nagoya/the-windbound-oath/.github/workflows/binreg-reusable.yml@main' in s,
+              'policy_approval': 'approval_ref' in Path('AGENTS.md').read_text(),
+              'no_additional_permission': set(x.strip() for x in s.splitlines() if x.strip().endswith(': write'))=={'contents: write','pull-requests: write'}
+          }
+          Path('qa-output/caller-static.json').write_text(json.dumps(checks,indent=2))
+          print(checks)
+          assert all(checks.values())
           PY
+          python3 -m unittest discover -v -s shared-tool/tools/binary_registry -p test_twoput.py 2>&1 | tee qa-output/offline-tests.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: portfolio-owned-link-qa
+          name: portfolio-binreg-offline-preflight
           path: qa-output
           retention-days: 3
-          if-no-files-found: error
+          if-no-files-found: warn
