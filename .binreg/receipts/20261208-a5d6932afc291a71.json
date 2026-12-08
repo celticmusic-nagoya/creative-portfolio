@@ -1,0 +1,66 @@
+{
+ "schema": "binreg/1",
+ "id": "a5d6932afc291a71",
+ "repo": "celticmusic-nagoya/creative-portfolio",
+ "visibility": "public",
+ "branch": "asset/portfolio-v12-first-intake-20261208",
+ "base": "main",
+ "transport": "git",
+ "agent": "chatgpt",
+ "task": "PORTFOLIO-V12-APPROVED-INTAKE-20261208",
+ "automerge": false,
+ "pr_title": "[REVIEW ONLY / DO NOT MERGE] Portfolio v12 approved first intake",
+ "created": "2026-12-08T05:38:51Z",
+ "files": [
+  {
+   "dest": "assets/8f163178b4b2fb4d93af.webp",
+   "size": 43470,
+   "sha256": "8f163178b4b2fb4d93af45dd6f03ff8955b726dabbd615aff8547406f6c48563",
+   "git_blob": "c20f2efab4b369e5fd7ab2cdd4f7bb09ff99d675",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701",
+   "rights": "Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.",
+   "source": "https://celticmusic-nagoya.github.io/yuki-vael/#music"
+  },
+  {
+   "dest": "assets/52d82d142a2269a15195.webp",
+   "size": 436076,
+   "sha256": "52d82d142a2269a15195d034f09df6e1eb3d2c0b7bb5d2f557343f51aa5fe468",
+   "git_blob": "6556bc7354d694ebd8dc695c5f7ebbac5f2db352",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701",
+   "rights": "Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.",
+   "source": "https://celticmusic-nagoya.github.io/banna-beag/"
+  },
+  {
+   "dest": "assets/6b9067366b05d8865653.webp",
+   "size": 16152,
+   "sha256": "6b9067366b05d886565303eca5db8c4b071b1372d47490b6b94cd59396edc470",
+   "git_blob": "aa6a40658f59a9309f3626d9063dc66fb70a9854",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701",
+   "rights": "Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.",
+   "source": "https://celticmusic-nagoya.github.io/glendalough/#utsuwa-kurashi-live"
+  },
+  {
+   "dest": "assets/11aa5053ad5b9d8bb306.webp",
+   "size": 107062,
+   "sha256": "11aa5053ad5b9d8bb30697d49bcb3ce0dc0aae23f8d53dc9e231b162ea36af0c",
+   "git_blob": "1978826390db898310ace8070ace2afda8a5b494",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701",
+   "rights": "Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.",
+   "source": "https://github.com/celticmusic-nagoya/the-windbound-oath/pull/482#issuecomment-7232458127"
+  },
+  {
+   "dest": "assets/ab2bc4ddba156811f1fe.webp",
+   "size": 89694,
+   "sha256": "ab2bc4ddba156811f1fe2c57750010bb53aec03309294f61eee38267604b189f",
+   "git_blob": "692f8f9f336e065988c89c7b6049bb18dc48385b",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/7#issuecomment-7507236701",
+   "rights": "Director confirmed rights for this exact external portfolio derivative; V94 is CC0/procedural WIP, website captures approved for reproduction. No production adoption or release.",
+   "source": "https://github.com/celticmusic-nagoya/the-windbound-oath/pull/482#issuecomment-7232458127"
+  }
+ ]
+}
