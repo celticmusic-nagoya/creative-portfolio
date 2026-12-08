@@ -70,8 +70,10 @@ jobs:
                   page.screenshot(path=f'qa-output/latest-{width}.png')
                   page.locator('#web-operations').scroll_into_view_if_needed()
                   page.screenshot(path=f'qa-output/web-{width}.png')
-                  page.evaluate('scrollTo(0,0)')
-                  page.wait_for_timeout(250)
+                  page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+                  page.wait_for_function('window.scrollY===0')
+                  page.evaluate('document.fonts.ready')
+                  check(f'{width}: hero at top',page.locator('.hero').evaluate('(e)=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0'))
                   page.screenshot(path=f'qa-output/hero-{width}.png')
                   check(f'{width}: no JS errors',not errors,errors)
                   page.close()
@@ -105,14 +107,18 @@ jobs:
           records=[]
           targets=[
               ('game-title','the-windbound-oath/',1600,900,None,'6ae52ac473e0c0acb43f7a311b4ee36299a79072'),
-              ('glendalough-mobile','glendalough/',390,844,'#live','377fb4b310678f51db883af79dd329a437fa3a83'),
-              ('banna-beag-village','banna-beag/',1440,900,'.village-spot','607cda4cd32750750c46f313dabe07647a77089f'),
+              ('glendalough-mobile','glendalough/',390,844,'[data-schedule-overview]','377fb4b310678f51db883af79dd329a437fa3a83'),
+              ('banna-beag-village','banna-beag/',1440,1080,'.village-view','607cda4cd32750750c46f313dabe07647a77089f'),
           ]
           def capture(page,name,record):
               page.evaluate("document.fonts.ready")
               page.wait_for_timeout(1000)
               dest=out/(name+'.png')
-              page.screenshot(path=str(dest),animations='disabled')
+              if name in ('glendalough-mobile','banna-beag-village'):
+                  element=page.locator('[data-schedule-overview]' if name=='glendalough-mobile' else '.village-view').first
+                  element.screenshot(path=str(dest),animations='disabled')
+              else:
+                  page.screenshot(path=str(dest),animations='disabled')
               raw=dest.read_bytes()
               records.append(dict(record,file=dest.name,bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),title=page.title(),url=page.url,viewport=page.viewport_size,utc=datetime.datetime.now(datetime.timezone.utc).isoformat()))
               print('CAPTURE',name,len(raw),records[-1]['sha256'],flush=True)
@@ -128,11 +134,12 @@ jobs:
                       assert response and response.ok and page.url.startswith('https://celticmusic-nagoya.github.io/')
                       record['http_status']=response.status
                       record['response_sha256']=hashlib.sha256(response.body()).hexdigest()
+                      record['capture_scope']='element' if selector else 'viewport'
                       if selector:
                           page.locator(selector).first.wait_for(state='visible',timeout=12000)
                           page.locator(selector).first.scroll_into_view_if_needed()
                           if name=='banna-beag-village':
-                              page.locator(selector).first.hover()
+                              page.locator('.village-spot[data-village=fiddle]').hover()
                       else:
                           page.get_by_role('button',name='NEW GAME',exact=True).wait_for(state='visible',timeout=15000)
                       capture(page,name,record)
