@@ -1,0 +1,25 @@
+{
+ "schema": "binreg/1",
+ "id": "a608a112d837d9e5",
+ "repo": "celticmusic-nagoya/creative-portfolio",
+ "visibility": "public",
+ "branch": "asset/binreg-live-probe-20261208",
+ "base": "main",
+ "transport": "git",
+ "agent": "chatgpt",
+ "task": "PORTFOLIO-BINREG-LIVE-20261208",
+ "automerge": false,
+ "pr_title": "[TEST ONLY / DO NOT MERGE] Portfolio binreg live qualification",
+ "created": "2026-12-08T05:27:45Z",
+ "files": [
+  {
+   "dest": "tests/binreg-fixtures/portfolio-live-probe-20261208.png",
+   "size": 73,
+   "sha256": "1d46a87d3c24e17cc412ea939c776a957dbbef39629012c34ecf4f7fb38e7d6b",
+   "git_blob": "7838153b60376eca889a6708507e1919bca6d24a",
+   "approval": "approved",
+   "approval_ref": "https://github.com/celticmusic-nagoya/creative-portfolio/pull/6#issuecomment-7507020843",
+   "rights": "Original generated solid-color 4x4 PNG for public-safe infrastructure testing only. No third-party or private source."
+  }
+ ]
+}
